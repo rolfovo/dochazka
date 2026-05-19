@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Docházka</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div>
+        <h1 id="periodTitle">Docházka</h1>
+        <p id="periodSubtitle">Evidence práce</p>
+      </div>
+
+      <div class="toolbar" aria-label="Navigace kalendáře">
+        <button class="icon-button" id="prevPeriod" type="button" aria-label="Předchozí období" title="Předchozí období">‹</button>
+        <button class="icon-button" id="nextPeriod" type="button" aria-label="Další období" title="Další období">›</button>
+        <button class="text-button" id="todayButton" type="button">Tento týden</button>
+        <div class="segmented" aria-label="Přepnout zobrazení">
+          <button type="button" data-view="day">Den</button>
+          <button type="button" data-view="week" class="active">Týden</button>
+          <button type="button" data-view="month">Měsíc</button>
+        </div>
+        <button class="text-button secondary" id="exportCsv" type="button">CSV</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <aside class="summary-panel" aria-label="Souhrn docházky">
+        <section>
+          <div class="summary-label">Vybrané období</div>
+          <div class="summary-hours" id="periodHours">0:00</div>
+          <div class="summary-note" id="periodEntries">Žádné záznamy</div>
+        </section>
+
+        <section>
+          <h2>Dny</h2>
+          <div class="day-summary" id="daySummary"></div>
+        </section>
+
+        <section>
+          <h2>Poslední záznamy</h2>
+          <div class="recent-list" id="recentList"></div>
+        </section>
+      </aside>
+
+      <section class="calendar-shell" aria-label="Kalendář docházky">
+        <div id="calendar"></div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="entryDialog" class="entry-dialog">
+    <form method="dialog" id="entryForm">
+      <div class="dialog-header">
+        <h2 id="dialogTitle">Upravit záznam</h2>
+        <button class="icon-button subtle" value="cancel" type="button" id="closeDialog" aria-label="Zavřít" title="Zavřít">×</button>
+      </div>
+
+      <div class="dialog-grid">
+        <label>
+          <span>Datum</span>
+          <input id="entryDate" name="date" type="date" required>
+        </label>
+        <label>
+          <span>Začátek</span>
+          <input id="entryStart" name="start" type="time" step="900" required>
+        </label>
+        <label>
+          <span>Konec</span>
+          <input id="entryEnd" name="end" type="time" step="900" required>
+        </label>
+        <label>
+          <span>Trvání</span>
+          <input id="entryDuration" name="duration" type="text" readonly>
+        </label>
+      </div>
+
+      <label class="full-field">
+        <span>Projekt nebo klient</span>
+        <input id="entryProject" name="project" type="text" placeholder="Např. Slavia pojišťovna a.s.">
+      </label>
+
+      <label class="full-field">
+        <span>Co jsem dělal</span>
+        <textarea id="entryDescription" name="description" rows="3" maxlength="180" placeholder="Jedna krátká věta k práci v daný den."></textarea>
+      </label>
+
+      <p class="dialog-error" id="dialogError" role="alert"></p>
+
+      <div class="dialog-actions">
+        <button class="text-button danger" id="deleteEntry" type="button">Smazat</button>
+        <div class="action-spacer"></div>
+        <button class="text-button secondary" id="cancelDialog" type="button">Zavřít</button>
+        <button class="text-button primary" id="saveEntry" type="submit">Uložit</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
