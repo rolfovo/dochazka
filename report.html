@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Měsíční report</title>
+  <script src="report.js" defer></script>
+  <style>
+    :root {
+      --text: #1f2430;
+      --muted: #667085;
+      --line: #d7dde5;
+      --accent: #29304a;
+      font-family: "Segoe UI", Roboto, Arial, sans-serif;
+      color: var(--text);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: #eef1f4;
+    }
+
+    .report-toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      padding: 12px 18px;
+      background: #fff;
+      border-bottom: 1px solid var(--line);
+    }
+
+    button {
+      min-height: 34px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 0 14px;
+      background: #fff;
+      cursor: pointer;
+      font: inherit;
+    }
+
+    button.primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+
+    .sheet {
+      width: min(210mm, calc(100vw - 24px));
+      min-height: 297mm;
+      margin: 18px auto;
+      padding: 22mm 18mm;
+      background: #fff;
+      box-shadow: 0 12px 40px rgba(27, 34, 48, 0.18);
+    }
+
+    header {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 28px;
+      align-items: start;
+      border-bottom: 2px solid var(--text);
+      padding-bottom: 18px;
+      margin-bottom: 20px;
+    }
+
+    h1 {
+      margin: 0 0 8px;
+      font-size: 25px;
+      line-height: 1.2;
+    }
+
+    .period {
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .client {
+      min-width: 210px;
+      line-height: 1.45;
+      font-size: 13px;
+    }
+
+    .client strong {
+      display: block;
+      font-size: 14px;
+      margin-bottom: 4px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 12px;
+      font-size: 13px;
+    }
+
+    th,
+    td {
+      border-bottom: 1px solid var(--line);
+      padding: 9px 8px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      color: var(--muted);
+      font-weight: 700;
+      background: #f5f7f9;
+    }
+
+    td.hours,
+    th.hours {
+      width: 95px;
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    tfoot td {
+      border-bottom: 0;
+      font-weight: 700;
+      background: #fafbfc;
+    }
+
+    .empty {
+      margin-top: 28px;
+      padding: 18px;
+      border: 1px solid var(--line);
+      color: var(--muted);
+    }
+
+    .note {
+      margin-top: 18px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    @page {
+      size: A4;
+      margin: 14mm;
+    }
+
+    @media print {
+      body {
+        background: #fff;
+      }
+
+      .report-toolbar {
+        display: none;
+      }
+
+      .sheet {
+        width: auto;
+        min-height: 0;
+        margin: 0;
+        padding: 0;
+        box-shadow: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="report-toolbar">
+    <button id="closeReport" type="button">Zavřít</button>
+    <button class="primary" id="printReport" type="button">Uložit jako PDF</button>
+  </div>
+
+  <main class="sheet">
+    <header>
+      <div>
+        <h1>Souhrnný report prací</h1>
+        <div class="period" id="reportPeriod">Načítám...</div>
+      </div>
+      <address class="client">
+        <strong>Slavia pojišťovna a.s.</strong>
+        Vyskočilova 1422/1a<br>
+        140 00 Praha 4<br>
+        IČO: 60197501
+      </address>
+    </header>
+
+    <section id="reportContent"></section>
+  </main>
+</body>
+</html>

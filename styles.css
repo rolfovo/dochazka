@@ -196,6 +196,28 @@ button {
   gap: 8px;
 }
 
+.report-field {
+  margin-bottom: 10px;
+}
+
+.client-block {
+  display: grid;
+  gap: 3px;
+  margin: 10px 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.client-block strong {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.full-button {
+  width: 100%;
+}
+
 .summary-row,
 .recent-row {
   display: grid;

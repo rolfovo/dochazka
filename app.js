@@ -2,6 +2,7 @@
   "use strict";
 
   const STORAGE_KEY = "dochazka.records.v1";
+  const DEFAULT_CLIENT_NAME = "Slavia pojišťovna a.s.";
   const START_HOUR = 6;
   const END_HOUR = 22;
   const HOUR_HEIGHT = 60;
@@ -26,7 +27,7 @@
   const state = {
     currentDate: stripTime(new Date()),
     view: "week",
-    records: loadRecords(),
+    records: [],
     editingId: null,
     draft: null,
     drag: null
@@ -57,11 +58,24 @@
     entryEnd: document.getElementById("entryEnd"),
     entryDuration: document.getElementById("entryDuration"),
     entryProject: document.getElementById("entryProject"),
-    entryDescription: document.getElementById("entryDescription")
+    entryDescription: document.getElementById("entryDescription"),
+    reportMonth: document.getElementById("reportMonth"),
+    openReport: document.getElementById("openReport")
   };
 
   bindEvents();
-  render();
+  initializeApp();
+
+  async function initializeApp() {
+    elements.reportMonth.value = toYearMonth(state.currentDate);
+    try {
+      state.records = await loadRecords();
+    } catch (error) {
+      state.records = loadLocalRecords();
+      elements.periodSubtitle.textContent = "Serverová data se nepodařilo načíst";
+    }
+    render();
+  }
 
   function bindEvents() {
     elements.prevPeriod.addEventListener("click", () => movePeriod(-1));
@@ -71,6 +85,7 @@
       render();
     });
     elements.exportCsv.addEventListener("click", exportCsv);
+    elements.openReport.addEventListener("click", openMonthlyReport);
 
     document.querySelectorAll("[data-view]").forEach((button) => {
       button.addEventListener("click", () => {
@@ -104,6 +119,7 @@
   function render() {
     updateViewButtons();
     updateHeader();
+    syncReportMonth();
 
     if (state.view === "month") {
       renderMonth();
@@ -113,6 +129,12 @@
     }
 
     renderSummary();
+  }
+
+  function syncReportMonth() {
+    if (document.activeElement !== elements.reportMonth) {
+      elements.reportMonth.value = toYearMonth(state.currentDate);
+    }
   }
 
   function updateViewButtons() {
@@ -407,16 +429,20 @@
   }
 
   function openDialog(record, isDraft) {
-    state.editingId = isDraft ? null : record.id;
-    state.draft = { ...record };
+    const dialogRecord = isDraft && !record.project
+      ? { ...record, project: DEFAULT_CLIENT_NAME }
+      : record;
+
+    state.editingId = isDraft ? null : dialogRecord.id;
+    state.draft = { ...dialogRecord };
     elements.dialogTitle.textContent = isDraft ? "Nový záznam" : "Upravit záznam";
     elements.deleteEntry.hidden = Boolean(isDraft);
     elements.dialogError.textContent = "";
-    elements.entryDate.value = record.date;
-    elements.entryStart.value = record.start;
-    elements.entryEnd.value = record.end;
-    elements.entryProject.value = record.project || "";
-    elements.entryDescription.value = record.description || "";
+    elements.entryDate.value = dialogRecord.date;
+    elements.entryStart.value = dialogRecord.start;
+    elements.entryEnd.value = dialogRecord.end;
+    elements.entryProject.value = dialogRecord.project || "";
+    elements.entryDescription.value = dialogRecord.description || "";
     updateDialogDuration();
     elements.dialog.showModal();
     elements.entryDescription.focus();
@@ -429,7 +455,7 @@
     elements.dialogError.textContent = "";
   }
 
-  function saveDialog() {
+  async function saveDialog() {
     const date = elements.entryDate.value;
     const start = elements.entryStart.value;
     const end = elements.entryEnd.value;
@@ -455,6 +481,7 @@
       description: elements.entryDescription.value.trim()
     };
 
+    const previousRecords = [...state.records];
     const index = state.records.findIndex((item) => item.id === record.id);
     if (index >= 0) {
       state.records[index] = record;
@@ -463,21 +490,35 @@
     }
 
     state.currentDate = parseISODate(date);
-    saveRecords();
-    closeDialog();
-    render();
+    try {
+      await saveRecord(record);
+      closeDialog();
+      render();
+    } catch (error) {
+      state.records = previousRecords;
+      elements.dialogError.textContent = "Záznam se nepodařilo uložit na server.";
+    }
   }
 
-  function deleteCurrentEntry() {
+  async function deleteCurrentEntry() {
     if (!state.editingId) {
       closeDialog();
       return;
     }
 
+    const removed = state.records.find((record) => record.id === state.editingId);
     state.records = state.records.filter((record) => record.id !== state.editingId);
-    saveRecords();
-    closeDialog();
-    render();
+    try {
+      await deleteRecord(state.editingId);
+      closeDialog();
+      render();
+    } catch (error) {
+      if (removed) {
+        state.records.push(removed);
+        state.records.sort(compareRecords);
+      }
+      elements.dialogError.textContent = "Záznam se nepodařilo smazat ze serveru.";
+    }
   }
 
   function updateDialogDuration() {
@@ -527,12 +568,67 @@
     URL.revokeObjectURL(url);
   }
 
+  function openMonthlyReport() {
+    const month = elements.reportMonth.value || toYearMonth(state.currentDate);
+    window.open(`report.html?month=${encodeURIComponent(month)}`, "_blank", "noopener");
+  }
+
   function escapeCsv(value) {
     const text = String(value).replaceAll('"', '""');
     return `"${text}"`;
   }
 
-  function loadRecords() {
+  async function loadRecords() {
+    if (location.protocol !== "http:" && location.protocol !== "https:") {
+      return loadLocalRecords();
+    }
+
+    const response = await fetch("/api/records", {
+      headers: { Accept: "application/json" }
+    });
+    if (!response.ok) {
+      throw new Error("Records could not be loaded.");
+    }
+    const records = await response.json();
+    return Array.isArray(records) ? records.filter(isValidRecord).sort(compareRecords) : [];
+  }
+
+  async function saveRecord(record) {
+    if (location.protocol !== "http:" && location.protocol !== "https:") {
+      saveLocalRecords();
+      return record;
+    }
+
+    const response = await fetch("/api/records", {
+      method: "POST",
+      headers: {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(record)
+    });
+    if (!response.ok) {
+      throw new Error("Record could not be saved.");
+    }
+    return response.json();
+  }
+
+  async function deleteRecord(id) {
+    if (location.protocol !== "http:" && location.protocol !== "https:") {
+      saveLocalRecords();
+      return;
+    }
+
+    const response = await fetch(`/api/records/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: { Accept: "application/json" }
+    });
+    if (!response.ok) {
+      throw new Error("Record could not be deleted.");
+    }
+  }
+
+  function loadLocalRecords() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) {
@@ -545,7 +641,7 @@
     }
   }
 
-  function saveRecords() {
+  function saveLocalRecords() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state.records));
   }
 
@@ -614,6 +710,10 @@
 
   function toISODate(date) {
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  }
+
+  function toYearMonth(date) {
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}`;
   }
 
   function parseISODate(value) {
