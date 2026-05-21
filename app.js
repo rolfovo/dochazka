@@ -2,11 +2,18 @@
   "use strict";
 
   const STORAGE_KEY = "dochazka.records.v1";
+  const AUTH_URL = "api/auth.php";
+  const API_URL = "api/records.php";
   const DEFAULT_CLIENT_NAME = "Slavia pojišťovna a.s.";
-  const START_HOUR = 6;
-  const END_HOUR = 22;
+  const START_HOUR = 7;
+  const END_HOUR = 20;
+  const START_MINUTES = START_HOUR * 60;
+  const END_MINUTES = END_HOUR * 60;
   const HOUR_HEIGHT = 60;
   const STEP_MINUTES = 15;
+  const MD_MINUTES = 8 * 60;
+  const MD_RATE = 4000;
+  const TIME_PATTERN = /^([01]?\d|2[0-3]):([0-5]\d)$/;
   const DAY_NAMES = ["Ne", "Po", "Út", "St", "Čt", "Pá", "So"];
   const DAY_NAMES_LONG = ["Neděle", "Pondělí", "Úterý", "Středa", "Čtvrtek", "Pátek", "Sobota"];
   const MONTHS = [
@@ -37,12 +44,16 @@
     periodTitle: document.getElementById("periodTitle"),
     periodSubtitle: document.getElementById("periodSubtitle"),
     todayButton: document.getElementById("todayButton"),
+    todayDayButton: document.getElementById("todayDayButton"),
     prevPeriod: document.getElementById("prevPeriod"),
     nextPeriod: document.getElementById("nextPeriod"),
     exportCsv: document.getElementById("exportCsv"),
+    logoutButton: document.getElementById("logoutButton"),
     calendar: document.getElementById("calendar"),
     periodHours: document.getElementById("periodHours"),
     periodEntries: document.getElementById("periodEntries"),
+    totalMd: document.getElementById("totalMd"),
+    totalEarnings: document.getElementById("totalEarnings"),
     daySummary: document.getElementById("daySummary"),
     recentList: document.getElementById("recentList"),
     dialog: document.getElementById("entryDialog"),
@@ -60,7 +71,12 @@
     entryProject: document.getElementById("entryProject"),
     entryDescription: document.getElementById("entryDescription"),
     reportMonth: document.getElementById("reportMonth"),
-    openReport: document.getElementById("openReport")
+    openReport: document.getElementById("openReport"),
+    loginDialog: document.getElementById("loginDialog"),
+    loginForm: document.getElementById("loginForm"),
+    loginPassword: document.getElementById("loginPassword"),
+    loginError: document.getElementById("loginError"),
+    loginSubmit: document.getElementById("loginSubmit")
   };
 
   bindEvents();
@@ -68,10 +84,32 @@
 
   async function initializeApp() {
     elements.reportMonth.value = toYearMonth(state.currentDate);
+
+    if (usesServerStorage()) {
+      try {
+        const authenticated = await checkAuthentication();
+        if (!authenticated) {
+          showLogin();
+          return;
+        }
+        hideLogin();
+      } catch (error) {
+        showLogin("Přihlášení se nepodařilo ověřit.");
+        return;
+      }
+    } else {
+      elements.logoutButton.hidden = true;
+      document.body.classList.remove("auth-pending");
+    }
+
+    await loadAppData();
+  }
+
+  async function loadAppData() {
     try {
       state.records = await loadRecords();
     } catch (error) {
-      state.records = loadLocalRecords();
+      state.records = usesServerStorage() ? [] : loadLocalRecords();
       elements.periodSubtitle.textContent = "Serverová data se nepodařilo načíst";
     }
     render();
@@ -84,8 +122,19 @@
       state.currentDate = stripTime(new Date());
       render();
     });
+    elements.todayDayButton.addEventListener("click", () => {
+      state.currentDate = stripTime(new Date());
+      state.view = "day";
+      render();
+    });
     elements.exportCsv.addEventListener("click", exportCsv);
     elements.openReport.addEventListener("click", openMonthlyReport);
+    elements.logoutButton.addEventListener("click", logout);
+    elements.loginDialog.addEventListener("cancel", (event) => event.preventDefault());
+    elements.loginForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      login();
+    });
 
     document.querySelectorAll("[data-view]").forEach((button) => {
       button.addEventListener("click", () => {
@@ -103,15 +152,20 @@
     elements.cancelDialog.addEventListener("click", closeDialog);
     elements.deleteEntry.addEventListener("click", deleteCurrentEntry);
 
-    [elements.entryDate, elements.entryStart, elements.entryEnd].forEach((input) => {
+    elements.entryDate.addEventListener("input", updateDialogDuration);
+    [elements.entryStart, elements.entryEnd].forEach((input) => {
       input.addEventListener("input", updateDialogDuration);
+      input.addEventListener("blur", () => {
+        input.value = normalizeTimeInput(input.value);
+        updateDialogDuration();
+      });
     });
 
     document.addEventListener("pointermove", onPointerMove);
     document.addEventListener("pointerup", onPointerUp);
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && state.drag) {
-        clearDrag();
+        cancelDrag();
       }
     });
   }
@@ -146,6 +200,7 @@
   function updateHeader() {
     const date = state.currentDate;
     elements.todayButton.textContent = state.view === "day" ? "Dnes" : state.view === "month" ? "Tento měsíc" : "Tento týden";
+    elements.todayButton.hidden = state.view === "day";
 
     if (state.view === "day") {
       elements.periodTitle.textContent = `${DAY_NAMES_LONG[date.getDay()]} ${formatLongDate(date)}`;
@@ -169,6 +224,7 @@
     const timeline = document.createElement("div");
     timeline.className = "timeline";
     timeline.style.setProperty("--day-count", String(days.length));
+    timeline.style.setProperty("--calendar-hours", String(END_HOUR - START_HOUR));
 
     const header = document.createElement("div");
     header.className = "timeline-header";
@@ -202,7 +258,10 @@
       column.addEventListener("pointerdown", onColumnPointerDown);
 
       getRecordsForDate(toISODate(date)).forEach((record) => {
-        column.appendChild(createEntryNode(record));
+        const entry = createEntryNode(record);
+        if (entry) {
+          column.appendChild(entry);
+        }
       });
 
       body.appendChild(column);
@@ -268,18 +327,54 @@
 
     const start = timeToMinutes(record.start);
     const end = timeToMinutes(record.end);
-    entry.style.top = `${((start - START_HOUR * 60) / 60) * HOUR_HEIGHT}px`;
-    entry.style.height = `${Math.max(26, ((end - start) / 60) * HOUR_HEIGHT)}px`;
+    const visibleStart = clamp(start, START_MINUTES, END_MINUTES);
+    const visibleEnd = clamp(end, START_MINUTES, END_MINUTES);
+    if (visibleEnd <= visibleStart) {
+      return null;
+    }
 
+    setEntryPosition(entry, visibleStart, visibleEnd);
+
+    const topHandle = createResizeHandle("start", "Změnit začátek");
+    const bottomHandle = createResizeHandle("end", "Změnit konec");
     const time = createElement("span", "entry-time", `${record.start} - ${record.end} `);
     time.appendChild(createElement("span", "entry-meta", `[${formatDuration(recordDuration(record))}]`));
+    entry.appendChild(topHandle);
     entry.appendChild(time);
     entry.appendChild(createElement("span", "entry-title", record.description || record.project || "Práce"));
+    entry.appendChild(bottomHandle);
 
-    entry.addEventListener("pointerdown", (event) => event.stopPropagation());
-    entry.addEventListener("click", () => openDialog(record));
+    entry.addEventListener("pointerdown", (event) => onEntryPointerDown(event, record, "move"));
+    entry.addEventListener("click", () => {
+      if (entry.dataset.dragged === "true") {
+        delete entry.dataset.dragged;
+        return;
+      }
+      openDialog(record);
+    });
 
     return entry;
+  }
+
+  function createResizeHandle(edge, label) {
+    const handle = document.createElement("span");
+    handle.className = `entry-resize entry-resize-${edge}`;
+    handle.dataset.resizeEdge = edge;
+    handle.setAttribute("aria-hidden", "true");
+    handle.title = label;
+    handle.addEventListener("pointerdown", (event) => {
+      const entry = event.currentTarget.closest(".entry");
+      const record = state.records.find((item) => item.id === entry?.dataset.id);
+      if (record) {
+        onEntryPointerDown(event, record, edge);
+      }
+    });
+    return handle;
+  }
+
+  function setEntryPosition(entry, start, end) {
+    entry.style.top = `${((start - START_MINUTES) / 60) * HOUR_HEIGHT}px`;
+    entry.style.height = `${Math.max(26, ((end - start) / 60) * HOUR_HEIGHT)}px`;
   }
 
   function renderSummary() {
@@ -294,6 +389,11 @@
     elements.periodEntries.textContent = visibleRecords.length === 0
       ? "Žádné záznamy"
       : `${visibleRecords.length} ${plural(visibleRecords.length, "záznam", "záznamy", "záznamů")}`;
+
+    const allMinutes = state.records.reduce((sum, record) => sum + recordDuration(record), 0);
+    const totalMd = allMinutes / MD_MINUTES;
+    elements.totalMd.textContent = formatNumber(totalMd, 2);
+    elements.totalEarnings.textContent = formatCurrency(totalMd * MD_RATE);
 
     elements.daySummary.innerHTML = "";
     visibleDates.forEach((date) => {
@@ -357,6 +457,7 @@
     column.setPointerCapture(event.pointerId);
 
     state.drag = {
+      type: "create",
       pointerId: event.pointerId,
       date: column.dataset.date,
       column,
@@ -368,8 +469,48 @@
     updatePreview();
   }
 
+  function onEntryPointerDown(event, record, mode) {
+    if (event.button !== 0) {
+      return;
+    }
+
+    event.stopPropagation();
+
+    const entry = event.currentTarget.closest(".entry");
+    const column = entry?.closest(".day-column");
+    if (!entry || !column) {
+      return;
+    }
+
+    const start = timeToMinutes(record.start);
+    const end = timeToMinutes(record.end);
+    entry.setPointerCapture(event.pointerId);
+    entry.classList.add("drag-editing");
+
+    state.drag = {
+      type: "entry",
+      mode,
+      pointerId: event.pointerId,
+      date: record.date,
+      recordId: record.id,
+      column,
+      entry,
+      pointerStart: minutesFromPointer(event, column),
+      start,
+      end,
+      currentStart: start,
+      currentEnd: end,
+      moved: false
+    };
+  }
+
   function onPointerMove(event) {
     if (!state.drag || event.pointerId !== state.drag.pointerId) {
+      return;
+    }
+
+    if (state.drag.type === "entry") {
+      updateEntryDrag(event);
       return;
     }
 
@@ -377,8 +518,13 @@
     updatePreview();
   }
 
-  function onPointerUp(event) {
+  async function onPointerUp(event) {
     if (!state.drag || event.pointerId !== state.drag.pointerId) {
+      return;
+    }
+
+    if (state.drag.type === "entry") {
+      await finishEntryDrag();
       return;
     }
 
@@ -388,9 +534,9 @@
     let finalStart = start;
 
     if (end - finalStart < STEP_MINUTES) {
-      end = Math.min(END_HOUR * 60, finalStart + 60);
+      end = Math.min(END_MINUTES, finalStart + 60);
       if (end - finalStart < STEP_MINUTES) {
-        finalStart = Math.max(START_HOUR * 60, end - 60);
+        finalStart = Math.max(START_MINUTES, end - 60);
       }
     }
 
@@ -417,15 +563,114 @@
     state.drag = null;
   }
 
+  function cancelDrag() {
+    if (!state.drag) {
+      return;
+    }
+
+    if (state.drag.type === "entry") {
+      const drag = state.drag;
+      setEntryPosition(drag.entry, drag.start, drag.end);
+      setEntryTimeLabel(drag.entry, drag.start, drag.end);
+      clearEntryDrag(false);
+      return;
+    }
+
+    clearDrag();
+  }
+
+  function clearEntryDrag(markDragged) {
+    if (!state.drag || state.drag.type !== "entry") {
+      return;
+    }
+
+    const drag = state.drag;
+    drag.entry.classList.remove("drag-editing");
+    if (markDragged) {
+      drag.entry.dataset.dragged = "true";
+    }
+    if (drag.entry.hasPointerCapture(drag.pointerId)) {
+      drag.entry.releasePointerCapture(drag.pointerId);
+    }
+    state.drag = null;
+  }
+
   function updatePreview() {
     const drag = state.drag;
     const start = Math.min(drag.start, drag.current);
     const end = Math.max(drag.start, drag.current);
-    const displayEnd = end > start ? end : Math.min(END_HOUR * 60, start + STEP_MINUTES);
+    const displayEnd = end > start ? end : Math.min(END_MINUTES, start + STEP_MINUTES);
     const height = Math.max(24, ((Math.max(STEP_MINUTES, end - start)) / 60) * HOUR_HEIGHT);
-    drag.preview.style.top = `${((start - START_HOUR * 60) / 60) * HOUR_HEIGHT}px`;
+    drag.preview.style.top = `${((start - START_MINUTES) / 60) * HOUR_HEIGHT}px`;
     drag.preview.style.height = `${height}px`;
     drag.preview.textContent = `${minutesToTime(start)} - ${minutesToTime(displayEnd)}`;
+  }
+
+  function updateEntryDrag(event) {
+    const drag = state.drag;
+    const pointer = minutesFromPointer(event, drag.column);
+    const duration = drag.end - drag.start;
+    let start = drag.start;
+    let end = drag.end;
+
+    if (drag.mode === "start") {
+      start = clamp(pointer, START_MINUTES, drag.end - STEP_MINUTES);
+    } else if (drag.mode === "end") {
+      end = clamp(pointer, drag.start + STEP_MINUTES, END_MINUTES);
+    } else {
+      const delta = pointer - drag.pointerStart;
+      start = clamp(drag.start + delta, START_MINUTES, END_MINUTES - duration);
+      end = start + duration;
+    }
+
+    drag.currentStart = start;
+    drag.currentEnd = end;
+    drag.moved = start !== drag.start || end !== drag.end;
+    setEntryPosition(drag.entry, start, end);
+    setEntryTimeLabel(drag.entry, start, end);
+  }
+
+  async function finishEntryDrag() {
+    const drag = state.drag;
+    const changed = drag.moved;
+    const record = state.records.find((item) => item.id === drag.recordId);
+    const updatedRecord = record
+      ? {
+          ...record,
+          start: minutesToTime(drag.currentStart),
+          end: minutesToTime(drag.currentEnd)
+        }
+      : null;
+
+    clearEntryDrag(changed);
+
+    if (!changed || !updatedRecord) {
+      return;
+    }
+
+    const previousRecords = [...state.records];
+    const index = state.records.findIndex((item) => item.id === updatedRecord.id);
+    state.records[index] = updatedRecord;
+
+    try {
+      await saveRecord(updatedRecord);
+      state.records.sort(compareRecords);
+      render();
+    } catch (error) {
+      state.records = previousRecords;
+      render();
+      window.alert("Změnu času se nepodařilo uložit.");
+    }
+  }
+
+  function setEntryTimeLabel(entry, start, end) {
+    const time = entry.querySelector(".entry-time");
+    if (!time) {
+      return;
+    }
+
+    time.textContent = `${minutesToTime(start)} - ${minutesToTime(end)} `;
+    time.appendChild(createElement("span", "entry-meta", `[${formatDuration(end - start)}]`));
   }
 
   function openDialog(record, isDraft) {
@@ -457,18 +702,31 @@
 
   async function saveDialog() {
     const date = elements.entryDate.value;
-    const start = elements.entryStart.value;
-    const end = elements.entryEnd.value;
-    const startMinutes = timeToMinutes(start);
-    const endMinutes = timeToMinutes(end);
+    const start = normalizeTimeInput(elements.entryStart.value);
+    const end = normalizeTimeInput(elements.entryEnd.value);
+    elements.entryStart.value = start;
+    elements.entryEnd.value = end;
 
     if (!date || !start || !end) {
       elements.dialogError.textContent = "Vyplň datum, začátek a konec.";
       return;
     }
 
+    if (!isValidTime(start) || !isValidTime(end)) {
+      elements.dialogError.textContent = "Čas zadej ve formátu 16:30.";
+      return;
+    }
+
+    const startMinutes = timeToMinutes(start);
+    const endMinutes = timeToMinutes(end);
+
     if (endMinutes <= startMinutes) {
       elements.dialogError.textContent = "Konec musí být později než začátek.";
+      return;
+    }
+
+    if (startMinutes < START_MINUTES || endMinutes > END_MINUTES) {
+      elements.dialogError.textContent = "Čas musí být mezi 07:00 a 20:00.";
       return;
     }
 
@@ -522,9 +780,14 @@
   }
 
   function updateDialogDuration() {
-    const start = elements.entryStart.value;
-    const end = elements.entryEnd.value;
+    const start = normalizeTimeInput(elements.entryStart.value);
+    const end = normalizeTimeInput(elements.entryEnd.value);
     if (!start || !end) {
+      elements.entryDuration.value = "";
+      return;
+    }
+
+    if (!isValidTime(start) || !isValidTime(end)) {
       elements.entryDuration.value = "";
       return;
     }
@@ -579,13 +842,17 @@
   }
 
   async function loadRecords() {
-    if (location.protocol !== "http:" && location.protocol !== "https:") {
+    if (!usesServerStorage()) {
       return loadLocalRecords();
     }
 
-    const response = await fetch("/api/records", {
+    const response = await fetch(API_URL, {
       headers: { Accept: "application/json" }
     });
+    if (response.status === 401) {
+      showLogin("Přihlaš se prosím znovu.");
+      throw new Error("Authentication required.");
+    }
     if (!response.ok) {
       throw new Error("Records could not be loaded.");
     }
@@ -594,12 +861,12 @@
   }
 
   async function saveRecord(record) {
-    if (location.protocol !== "http:" && location.protocol !== "https:") {
+    if (!usesServerStorage()) {
       saveLocalRecords();
       return record;
     }
 
-    const response = await fetch("/api/records", {
+    const response = await fetch(API_URL, {
       method: "POST",
       headers: {
         "Accept": "application/json",
@@ -607,6 +874,10 @@
       },
       body: JSON.stringify(record)
     });
+    if (response.status === 401) {
+      showLogin("Přihlaš se prosím znovu.");
+      throw new Error("Authentication required.");
+    }
     if (!response.ok) {
       throw new Error("Record could not be saved.");
     }
@@ -614,18 +885,109 @@
   }
 
   async function deleteRecord(id) {
-    if (location.protocol !== "http:" && location.protocol !== "https:") {
+    if (!usesServerStorage()) {
       saveLocalRecords();
       return;
     }
 
-    const response = await fetch(`/api/records/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-      headers: { Accept: "application/json" }
+    const response = await fetch(API_URL, {
+      method: "POST",
+      headers: {
+        "Accept": "application/json",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ action: "delete", id })
     });
+    if (response.status === 401) {
+      showLogin("Přihlaš se prosím znovu.");
+      throw new Error("Authentication required.");
+    }
     if (!response.ok) {
       throw new Error("Record could not be deleted.");
     }
+  }
+
+  async function checkAuthentication() {
+    const response = await fetch(AUTH_URL, {
+      headers: { Accept: "application/json" }
+    });
+    if (!response.ok) {
+      throw new Error("Authentication status could not be loaded.");
+    }
+    const result = await response.json();
+    return Boolean(result.authenticated);
+  }
+
+  async function login() {
+    elements.loginSubmit.disabled = true;
+    elements.loginError.textContent = "";
+
+    try {
+      const response = await fetch(AUTH_URL, {
+        method: "POST",
+        headers: {
+          "Accept": "application/json",
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ password: elements.loginPassword.value })
+      });
+
+      if (!response.ok) {
+        elements.loginError.textContent = "Nesprávné heslo.";
+        elements.loginPassword.select();
+        return;
+      }
+
+      elements.loginPassword.value = "";
+      hideLogin();
+      await loadAppData();
+    } catch (error) {
+      elements.loginError.textContent = "Přihlášení se nepodařilo.";
+    } finally {
+      elements.loginSubmit.disabled = false;
+    }
+  }
+
+  async function logout() {
+    if (!usesServerStorage()) {
+      return;
+    }
+
+    if (usesServerStorage()) {
+      await fetch(AUTH_URL, {
+        method: "POST",
+        headers: {
+          "Accept": "application/json",
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ action: "logout" })
+      }).catch(() => {});
+    }
+
+    state.records = [];
+    render();
+    showLogin();
+  }
+
+  function showLogin(message = "") {
+    document.body.classList.remove("auth-pending");
+    document.body.classList.add("auth-required");
+    elements.loginError.textContent = message;
+    if (!elements.loginDialog.open) {
+      elements.loginDialog.showModal();
+    }
+    elements.loginPassword.focus();
+  }
+
+  function hideLogin() {
+    document.body.classList.remove("auth-pending", "auth-required");
+    if (elements.loginDialog.open) {
+      elements.loginDialog.close();
+    }
+  }
+
+  function usesServerStorage() {
+    return location.protocol === "http:" || location.protocol === "https:";
   }
 
   function loadLocalRecords() {
@@ -670,8 +1032,8 @@
   function minutesFromPointer(event, column) {
     const rect = column.getBoundingClientRect();
     const y = Math.min(Math.max(0, event.clientY - rect.top), rect.height);
-    const raw = START_HOUR * 60 + (y / HOUR_HEIGHT) * 60;
-    return clamp(roundToStep(raw), START_HOUR * 60, END_HOUR * 60);
+    const raw = START_MINUTES + (y / HOUR_HEIGHT) * 60;
+    return clamp(roundToStep(raw), START_MINUTES, END_MINUTES);
   }
 
   function roundToStep(minutes) {
@@ -689,6 +1051,21 @@
     return `${hours}:${pad(rest)}`;
   }
 
+  function formatNumber(value, maximumFractionDigits) {
+    return value.toLocaleString("cs-CZ", {
+      minimumFractionDigits: 0,
+      maximumFractionDigits
+    });
+  }
+
+  function formatCurrency(value) {
+    return value.toLocaleString("cs-CZ", {
+      style: "currency",
+      currency: "CZK",
+      maximumFractionDigits: 0
+    });
+  }
+
   function minutesToTime(minutes) {
     const hours = Math.floor(minutes / 60);
     const rest = minutes % 60;
@@ -698,6 +1075,19 @@
   function timeToMinutes(time) {
     const [hours, minutes] = time.split(":").map(Number);
     return hours * 60 + minutes;
+  }
+
+  function isValidTime(value) {
+    return TIME_PATTERN.test(value);
+  }
+
+  function normalizeTimeInput(value) {
+    const trimmed = value.trim();
+    const match = trimmed.match(TIME_PATTERN);
+    if (!match) {
+      return trimmed;
+    }
+    return `${pad(Number(match[1]))}:${match[2]}`;
   }
 
   function pad(value) {

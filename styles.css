@@ -13,6 +13,7 @@
   --danger: #b42318;
   --shadow: 0 16px 50px rgba(29, 35, 48, 0.18);
   --hour-height: 60px;
+  --timeline-top-gap: 18px;
   --radius: 8px;
   color-scheme: light;
   font-family: "Segoe UI", Roboto, Arial, sans-serif;
@@ -27,6 +28,11 @@ body {
   min-width: 980px;
   background: var(--bg);
   color: var(--text);
+}
+
+body.auth-pending .app,
+body.auth-required .app {
+  visibility: hidden;
 }
 
 button,
@@ -190,6 +196,32 @@ button {
   font-weight: 700;
 }
 
+.money-summary {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.money-summary div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.money-summary span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.money-summary strong {
+  font-size: 15px;
+  font-weight: 700;
+  text-align: right;
+}
+
 .day-summary,
 .recent-list {
   display: grid;
@@ -295,7 +327,9 @@ button {
 .timeline-body {
   display: grid;
   grid-template-columns: 58px repeat(var(--day-count), minmax(130px, 1fr));
-  min-height: calc(var(--hour-height) * 16);
+  min-height: calc(var(--hour-height) * var(--calendar-hours, 10));
+  padding-top: var(--timeline-top-gap);
+  background: #fff;
 }
 
 .time-scale {
@@ -314,8 +348,11 @@ button {
 
 .day-column {
   position: relative;
-  min-height: calc(var(--hour-height) * 16);
+  min-height: calc(var(--hour-height) * var(--calendar-hours, 10));
+  border-top: 1px solid var(--line);
   border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
   background:
     repeating-linear-gradient(
       to bottom,
@@ -356,10 +393,53 @@ button {
   overflow: hidden;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
   cursor: pointer;
+  touch-action: none;
 }
 
 .entry:hover {
   filter: saturate(1.08);
+}
+
+.entry.drag-editing {
+  filter: saturate(1.1);
+  z-index: 3;
+}
+
+.entry-resize {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 9px;
+  z-index: 2;
+}
+
+.entry-resize::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  width: 34px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(23, 33, 43, 0.32);
+  transform: translateX(-50%);
+}
+
+.entry-resize-start {
+  top: 0;
+  cursor: ns-resize;
+}
+
+.entry-resize-start::after {
+  top: 2px;
+}
+
+.entry-resize-end {
+  bottom: 0;
+  cursor: ns-resize;
+}
+
+.entry-resize-end::after {
+  bottom: 2px;
 }
 
 .entry.preview {
@@ -477,6 +557,29 @@ button {
 .entry-dialog::backdrop {
   background: rgba(18, 23, 34, 0.36);
   backdrop-filter: blur(2px);
+}
+
+.login-dialog {
+  width: min(360px, calc(100vw - 32px));
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 22px;
+  box-shadow: var(--shadow);
+}
+
+.login-dialog::backdrop {
+  background: rgba(18, 23, 34, 0.36);
+}
+
+.login-dialog form {
+  display: grid;
+  gap: 14px;
+}
+
+.login-dialog h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
 }
 
 .entry-dialog form {

@@ -2,6 +2,7 @@
   "use strict";
 
   const STORAGE_KEY = "dochazka.records.v1";
+  const API_URL = "api/records.php";
   const CLIENT_NAME = "Slavia pojišťovna a.s.";
   const MD_HOURS = 8;
   const MONTHS = [
@@ -33,7 +34,15 @@
 
   async function renderReport() {
     const month = getRequestedMonth();
-    const records = (await loadRecords())
+    let loadedRecords = [];
+    try {
+      loadedRecords = await loadRecords();
+    } catch (error) {
+      elements.reportContent.innerHTML = `<div class="empty">${error.authRequired ? "Nejdřív se přihlas v docházce." : "Data se nepodařilo načíst."}</div>`;
+      return;
+    }
+
+    const records = loadedRecords
       .filter((record) => record.date.startsWith(month))
       .filter((record) => !record.project || normalize(record.project) === normalize(CLIENT_NAME))
       .sort(compareRecords);
@@ -103,7 +112,12 @@
 
   async function loadRecords() {
     if (location.protocol === "http:" || location.protocol === "https:") {
-      const response = await fetch("/api/records", { headers: { Accept: "application/json" } });
+      const response = await fetch(API_URL, { headers: { Accept: "application/json" } });
+      if (response.status === 401) {
+        const error = new Error("Authentication required.");
+        error.authRequired = true;
+        throw error;
+      }
       if (!response.ok) {
         throw new Error("Data se nepodařilo načíst.");
       }

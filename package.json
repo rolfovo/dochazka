@@ -1,9 +1,0 @@
-{
-  "name": "dochazka",
-  "version": "1.0.0",
-  "private": true,
-  "description": "Webová evidence docházky se serverovým uložením a měsíčním reportem.",
-  "scripts": {
-    "start": "node server.js"
-  }
-}

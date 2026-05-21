@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="styles.css">
   <script src="app.js" defer></script>
 </head>
-<body>
+<body class="auth-pending">
   <div class="app">
     <header class="topbar">
       <div>
@@ -19,12 +19,14 @@
         <button class="icon-button" id="prevPeriod" type="button" aria-label="Předchozí období" title="Předchozí období">‹</button>
         <button class="icon-button" id="nextPeriod" type="button" aria-label="Další období" title="Další období">›</button>
         <button class="text-button" id="todayButton" type="button">Tento týden</button>
+        <button class="text-button secondary" id="todayDayButton" type="button">Dnes</button>
         <div class="segmented" aria-label="Přepnout zobrazení">
           <button type="button" data-view="day">Den</button>
           <button type="button" data-view="week" class="active">Týden</button>
           <button type="button" data-view="month">Měsíc</button>
         </div>
         <button class="text-button secondary" id="exportCsv" type="button">CSV</button>
+        <button class="text-button secondary" id="logoutButton" type="button">Odhlásit</button>
       </div>
     </header>
 
@@ -34,6 +36,16 @@
           <div class="summary-label">Vybrané období</div>
           <div class="summary-hours" id="periodHours">0:00</div>
           <div class="summary-note" id="periodEntries">Žádné záznamy</div>
+          <div class="money-summary" aria-label="Průběžný souhrn">
+            <div>
+              <span>MD celkem</span>
+              <strong id="totalMd">0</strong>
+            </div>
+            <div>
+              <span>Výdělek</span>
+              <strong id="totalEarnings">0 Kč</strong>
+            </div>
+          </div>
         </section>
 
         <section>
@@ -81,11 +93,11 @@
         </label>
         <label>
           <span>Začátek</span>
-          <input id="entryStart" name="start" type="time" step="900" required>
+          <input id="entryStart" name="start" type="text" inputmode="numeric" placeholder="07:00" maxlength="5" autocomplete="off" required>
         </label>
         <label>
           <span>Konec</span>
-          <input id="entryEnd" name="end" type="time" step="900" required>
+          <input id="entryEnd" name="end" type="text" inputmode="numeric" placeholder="20:00" maxlength="5" autocomplete="off" required>
         </label>
         <label>
           <span>Trvání</span>
@@ -111,6 +123,18 @@
         <button class="text-button secondary" id="cancelDialog" type="button">Zavřít</button>
         <button class="text-button primary" id="saveEntry" type="submit">Uložit</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="loginDialog" class="login-dialog">
+    <form method="dialog" id="loginForm">
+      <h2>Přihlášení</h2>
+      <label>
+        <span>Heslo</span>
+        <input id="loginPassword" type="password" autocomplete="current-password" required>
+      </label>
+      <p class="dialog-error" id="loginError" role="alert"></p>
+      <button class="text-button primary full-button" id="loginSubmit" type="submit">Otevřít docházku</button>
     </form>
   </dialog>
 </body>
